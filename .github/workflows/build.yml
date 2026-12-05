@@ -1,0 +1,42 @@
+# Build goyaosk.exe (Windows ARM32, Thumb-2, no C runtime) on every push and pull request.
+# A pushed tag v* also publishes a GitHub release with the (unsigned) goyaosk.exe and its SHA-256.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (clang, lld, llvm-dlltool, mingw-w64 headers)
+        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld llvm mingw-w64-common
+      - name: Build
+        run: |
+          bash build.sh
+          # the PXA986's Cortex-A9 has no hardware divide
+          if llvm-objdump -d --triple=thumbv7-windows out/goyaosk.exe | grep -qE '\b(sdiv|udiv)\b'; then
+            echo 'hardware divide in a Cortex-A9 binary'; exit 1
+          fi
+          (cd out && sha256sum goyaosk.exe > goyaosk.exe.sha256 && cat goyaosk.exe.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goyaosk-arm32
+          path: out/goyaosk.exe*
+          if-no-files-found: error
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/goyaosk.exe out/goyaosk.exe.sha256 \
+            --title "goyaosk $GITHUB_REF_NAME" \
+            --notes "goyaosk.exe for WinPE (Windows 8 / RT, ARM32) on the Galaxy Tab 3 Lite (goyawifi), built by CI from $GITHUB_REF_NAME.
+          Not signed: Windows RT needs testsigning on and a signed copy (see README, Download)."
